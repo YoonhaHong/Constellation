@@ -8,6 +8,7 @@
 
 # Python virtual environment
 /venv/
+/.venv/
 
 # Merge conflict original copies
 *.orig

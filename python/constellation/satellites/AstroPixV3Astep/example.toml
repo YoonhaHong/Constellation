@@ -1,0 +1,23 @@
+[AstroPixV3Astep.Nine.astep]
+serial_port = "/dev/serial/by-id/usb-Digilent_Digilent_Adept_USB_Device_210328B7E8A5-if01-port0"
+
+[AstroPixV3Astep.Nine.readout]
+yaml = ["9chip_may28ymlon_module7"]
+chips_per_row = [9]
+output_dir = "data/astropix"
+bytes_per_read = 0
+autoread = true
+
+# Uncomment this section to enable on-chip injection. All indices are zero-based.
+[AstroPixV3Astep.Nine.injection]
+enabled = true
+lane = 0
+chip = 0
+row = 0
+column = 10
+voltage_mv = 300
+period = 100
+clock_divider = 300
+initial_delay = 100
+cycle = 0
+pulses_per_set = 1
