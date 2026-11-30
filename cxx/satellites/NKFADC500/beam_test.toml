@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 DESY and the Constellation authors
+# SPDX-License-Identifier: CC0-1.0
+
+[NKFADC500.BeamTest.minitcb]
+ip_address = "192.168.0.2"
+self_trigger = true
+external_trigger = true
+
+[NKFADC500.BeamTest.readout]
+poll_interval_ms = 1
+max_read_kib = 256
+drain_timeout_ms = 1000
+
+[NKFADC500.BeamTest.modules.fadc1]
+id = 1
+recording_length = 128
+trigger_lut = 0xAAAA
+local_trigger = true
+
+[NKFADC500.BeamTest.modules.fadc1.channels]
+channel_1 = { threshold = 500, delay_ns = 1000, positive_polarity = true, adc_offset = 500 }
+channel_2 = { threshold = 50, delay_ns = 1100, positive_polarity = true, adc_offset = 500 }
+channel_3 = { threshold = 50, delay_ns = 1200, positive_polarity = true, adc_offset = 500 }
+channel_4 = { threshold = 50, delay_ns = 1300, positive_polarity = true, adc_offset = 500 }
+
+[EudaqNativeWriter.Raw]
+output_directory = "./data"
+_data.receive_from = ["NKFADC500.BeamTest"]

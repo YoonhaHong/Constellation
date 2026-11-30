@@ -29,5 +29,7 @@ option('satellite_eudaq_native_writer', type: 'boolean', value: true, descriptio
 option('satellite_flight_recorder', type: 'boolean', value: true, description: 'Build FlightRecorder satellite')
 option('satellite_mattermost', type: 'boolean', value: false, description: 'Build Mattermost satellite')
 option('satellite_nextcloud_talk', type: 'boolean', value: false, description: 'Build NextcloudTalk satellite')
+option('satellite_nkfadc500', type: 'boolean', value: false, description: 'Build NKFADC500 satellite')
+option('nkfadc500_sdk', type: 'string', value: '', description: 'Absolute path to the Notice Korea SDK with include and lib directories')
 option('satellite_random_transmitter', type: 'boolean', value: false, description: 'Build RandomTransmitter satellite')
 option('satellite_sputnik', type: 'boolean', value: true, description: 'Build Sputnik satellite')

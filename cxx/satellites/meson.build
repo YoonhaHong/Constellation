@@ -15,6 +15,7 @@ subdir('EudaqNativeWriter')
 subdir('FlightRecorder')
 subdir('Mattermost')
 subdir('NextcloudTalk')
+subdir('NKFADC500')
 subdir('RandomTransmitter')
 subdir('Sputnik')
 
