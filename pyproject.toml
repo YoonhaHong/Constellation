@@ -41,6 +41,7 @@ dependencies = [
 [project.scripts]
 Controller = "constellation.tools.controller:main"
 Monitor = "constellation.tools.monitor:main"
+AstroPixHitmap = "constellation.satellites.AstroPixV3Astep.view_hitmap:main"
 # 3rd-party Satellites
 SatelliteAstroPixV3Astep = "constellation.satellites.AstroPixV3Astep.__main__:main"
 SatelliteH5DataWriter = "constellation.satellites.H5DataWriter.__main__:main"

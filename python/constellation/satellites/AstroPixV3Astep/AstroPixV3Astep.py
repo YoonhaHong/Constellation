@@ -4,15 +4,19 @@ SPDX-License-Identifier: EUPL-1.2
 """
 
 import asyncio
+import json
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from importlib.resources import as_file, files
 from pathlib import Path
 
 from constellation.core.configuration import Configuration
 from constellation.core.satellite import Satellite
+
+from .monitoring import HITMAP_METRIC, LiveHitMonitor
 
 HV_UP = (0.5, 1.0, 1.5, 1.9, 2.05)
 HV_DOWN = (1.9, 1.5, 1.0, 0.5, 0.0)
@@ -28,6 +32,11 @@ class AstroPixV3Astep(Satellite):
         self._bias_needs_off = False
         self._bias_at_target = False
         self._injection_needs_off = False
+        self.register_metric("ASTROPIX_BYTES", "B", "Raw bytes received in the current run.")
+        self.register_metric("ASTROPIX_HITS", "hits", "Valid row and column hits in the current run.")
+        self.register_metric("ASTROPIX_HIT_RATE", "hits/s", "Valid row and column hits per second.")
+        self.register_metric("ASTROPIX_FPGA_TS", "ticks", "Raw FPGA timestamp of the latest valid hit.")
+        self.register_metric(HITMAP_METRIC, "", "Per-chip row, column and matched pixel counts for the current run.")
 
     def do_initializing(self, config: Configuration) -> str:
         try:
@@ -51,6 +60,7 @@ class AstroPixV3Astep(Satellite):
         presets = files("astep_configs")
         board = self._new_board(serial_port)
         configurations = []
+        geometry = []
         for lane, (name, count) in enumerate(zip(yaml_names, chip_counts, strict=True)):
             if not 1 <= count <= 32:
                 raise ValueError("Each lane must have between 1 and 32 chips")
@@ -69,6 +79,7 @@ class AstroPixV3Astep(Satellite):
                 for chip in range(count):
                     board.asics[lane].getConfigBits(targetChip=chip)
             configurations.append((source, count))
+            geometry.append((count, board.asics[lane].num_rows, board.asics[lane].num_cols))
 
         injection = config.get_section("injection", {})
         self._injection_pixel = None
@@ -98,6 +109,7 @@ class AstroPixV3Astep(Satellite):
         self._serial_port = serial_port
         self._output = output
         self._configurations = configurations
+        self._geometry = geometry
         self._decoder = Decode()
         return f"A-STEP ready for {sum(chip_counts)} AstroPix chips"
 
@@ -148,6 +160,7 @@ class AstroPixV3Astep(Satellite):
             run_directory = self._output / run_identifier
             run_directory.mkdir()
             self._prefix = run_directory / run_identifier
+            self._live_run_id = run_identifier
         except Exception:
             self.do_landing()
             raise
@@ -313,6 +326,7 @@ class AstroPixV3Astep(Satellite):
         await board.open()
         try:
             lanes = range(len(self._configurations))
+            monitor = LiveHitMonitor(self._geometry)
             await self._flush_readout(board, lanes)
             if stopping():
                 return
@@ -321,14 +335,27 @@ class AstroPixV3Astep(Satellite):
                 self.log_satellite.info("AstroPix readout enabled on %d SPI lanes", len(lanes))
                 if self._injection_pixel is not None and not stopping():
                     await self._start_injection(board)
-                while not stopping():
-                    if not self._autoread:
-                        for lane in lanes:
-                            await board.writeSPIBytesToLane(lane=lane, bytes=bytearray(255))
-                    size = await board.readoutGetBufferSize()
-                    count = min(size, self._readout_size or 4098)
-                    if count:
-                        raw.write(await board.readoutReadBytes(count))
+                last_update = time.monotonic()
+                last_hits = 0
+                try:
+                    self._publish_live(monitor, 0.0)
+                    while not stopping():
+                        if not self._autoread:
+                            for lane in lanes:
+                                await board.writeSPIBytesToLane(lane=lane, bytes=bytearray(255))
+                        size = await board.readoutGetBufferSize()
+                        count = min(size, self._readout_size or 4098)
+                        if count:
+                            chunk = await board.readoutReadBytes(count)
+                            raw.write(chunk)
+                            monitor.feed(chunk)
+                        now = time.monotonic()
+                        if now - last_update >= 1:
+                            rate = (monitor.hits - last_hits) / (now - last_update)
+                            self._publish_live(monitor, rate)
+                            last_update, last_hits = now, monitor.hits
+                finally:
+                    self._publish_live(monitor, 0.0)
         finally:
             try:
                 board.rfg.resetCommands()
@@ -340,6 +367,22 @@ class AstroPixV3Astep(Satellite):
                     await board.disableLayersReadout(flush=True)
                 finally:
                     await board.close()
+
+    def _publish_live(self, monitor: LiveHitMonitor, rate: float) -> None:
+        self.stat("ASTROPIX_BYTES", monitor.bytes_received)
+        self.stat("ASTROPIX_HITS", monitor.hits)
+        self.stat("ASTROPIX_HIT_RATE", round(rate, 1))
+        if monitor.fpga_ts is not None:
+            self.stat("ASTROPIX_FPGA_TS", monitor.fpga_ts)
+        if self.should_stat(HITMAP_METRIC):
+            snapshot = {
+                "run_id": self._live_run_id,
+                "bytes": monitor.bytes_received,
+                "hits": monitor.hits,
+                "hit_rate": round(rate, 1),
+                "chips": {f"{layer}:{chip}": hits.snapshot() for (layer, chip), hits in monitor.chips.items()},
+            }
+            self.stat(HITMAP_METRIC, json.dumps(snapshot, separators=(",", ":")))
 
     def _write_csv(self) -> None:
         binary = self._prefix.with_name(f"{self._prefix.name}.bin")

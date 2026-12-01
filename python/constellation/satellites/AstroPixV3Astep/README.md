@@ -58,3 +58,34 @@ optional `voltage_mv` override are written during `launch`. If `voltage_mv`
 is omitted, the YAML value is used. The firmware pattern generator starts during
 RUN and is stopped and disconnected from the chip when a run stops. Injection
 data uses the same BIN and CSV output as normal acquisitions.
+
+## Live monitoring
+
+Open a second terminal in the same Constellation group:
+
+```sh
+AstroPixHitmap -g astropix --satellite AstroPixV3Astep.Nine --lane 1 --chip 0
+```
+
+For a source checkout, run the Python module
+`constellation.satellites.AstroPixV3Astep.view_hitmap` with the same arguments.
+Use a terminal tall enough to display all 35 rows. The viewer uses one-based
+FPGA lane IDs, so YAML lane index 0 appears as lane 1. Chip IDs are zero-based.
+
+The viewer shows the latest valid FPGA timestamp of the selected chip, row and
+column hit counts, and the cumulative map of matched pixels. Counts reset for
+each run. It updates about once per second during RUN and retains the last
+snapshot at stop. With no new valid hit, the raw FPGA timestamp stays at the
+last observed value and can wrap at 32 bits.
+
+Each A-STEP packet contains a row or a column. The live 2D map pairs hits on the
+same ASIC, once per pair, using the defaults from the offline summary (ASIC
+timestamp difference less than 2 and ToT difference below 10% of column ToT).
+The online pairing searches a bounded recent window, so the 2D map is an
+estimate. The row and column totals show the individual accepted packets.
+
+The standard Constellation Monitor can also display the scalar CMDP metrics:
+
+```sh
+Monitor -g astropix --metrics ASTROPIX_BYTES ASTROPIX_HITS ASTROPIX_HIT_RATE ASTROPIX_FPGA_TS
+```

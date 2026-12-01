@@ -5,6 +5,8 @@ astropix_sat_files = files(
   '__init__.py',
   '__main__.py',
   'AstroPixV3Astep.py',
+  'monitoring.py',
+  'view_hitmap.py',
 )
 
 py.install_sources(astropix_sat_files,
