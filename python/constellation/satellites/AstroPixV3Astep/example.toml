@@ -21,3 +21,7 @@ clock_divider = 300
 initial_delay = 100
 cycle = 0
 pulses_per_set = 1
+
+[AstroPixV3Astep.Nine.matching]
+timestamp_diff = 2 # ASIC timestamp ticks, strict upper limit
+tot_diff_pct = 10 # relative to the column ToT, strict upper limit in percent

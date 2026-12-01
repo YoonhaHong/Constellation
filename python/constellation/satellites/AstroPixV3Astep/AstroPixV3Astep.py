@@ -16,7 +16,7 @@ from pathlib import Path
 from constellation.core.configuration import Configuration
 from constellation.core.satellite import Satellite
 
-from .monitoring import HITMAP_METRIC, LiveHitMonitor
+from .monitoring import HITMAP_METRIC, READOUT_BYTES, LiveHitMonitor
 
 HV_UP = (0.5, 1.0, 1.5, 1.9, 2.05)
 HV_DOWN = (1.9, 1.5, 1.0, 0.5, 0.0)
@@ -110,6 +110,9 @@ class AstroPixV3Astep(Satellite):
         self._output = output
         self._configurations = configurations
         self._geometry = geometry
+        matching = config.get_section("matching", {})
+        self._timestamp_diff = matching.get_num("timestamp_diff", 2, min_val=0, max_val=256)
+        self._tot_diff_pct = matching.get_num("tot_diff_pct", 10, min_val=0, max_val=100)
         self._decoder = Decode()
         return f"A-STEP ready for {sum(chip_counts)} AstroPix chips"
 
@@ -326,7 +329,7 @@ class AstroPixV3Astep(Satellite):
         await board.open()
         try:
             lanes = range(len(self._configurations))
-            monitor = LiveHitMonitor(self._geometry)
+            monitor = LiveHitMonitor(self._geometry, self._timestamp_diff, self._tot_diff_pct)
             await self._flush_readout(board, lanes)
             if stopping():
                 return
@@ -355,6 +358,7 @@ class AstroPixV3Astep(Satellite):
                             self._publish_live(monitor, rate)
                             last_update, last_hits = now, monitor.hits
                 finally:
+                    monitor.finish_readout()
                     self._publish_live(monitor, 0.0)
         finally:
             try:
@@ -374,15 +378,19 @@ class AstroPixV3Astep(Satellite):
         self.stat("ASTROPIX_HIT_RATE", round(rate, 1))
         if monitor.fpga_ts is not None:
             self.stat("ASTROPIX_FPGA_TS", monitor.fpga_ts)
-        if self.should_stat(HITMAP_METRIC):
-            snapshot = {
-                "run_id": self._live_run_id,
-                "bytes": monitor.bytes_received,
-                "hits": monitor.hits,
-                "hit_rate": round(rate, 1),
-                "chips": {f"{layer}:{chip}": hits.snapshot() for (layer, chip), hits in monitor.chips.items()},
-            }
-            self.stat(HITMAP_METRIC, json.dumps(snapshot, separators=(",", ":")))
+        try:
+            if self.should_stat(HITMAP_METRIC):
+                snapshot = {
+                    "run_id": self._live_run_id,
+                    "bytes": monitor.bytes_received,
+                    "hits": monitor.hits,
+                    "hit_rate": round(rate, 1),
+                    "chips": {f"{layer}:{chip}": hits.snapshot() for (layer, chip), hits in monitor.chips.items()},
+                }
+                self.stat(HITMAP_METRIC, json.dumps(snapshot, separators=(",", ":")))
+        finally:
+            for hits in monitor.chips.values():
+                hits.tot_samples.clear()
 
     def _write_csv(self) -> None:
         binary = self._prefix.with_name(f"{self._prefix.name}.bin")
@@ -393,7 +401,7 @@ class AstroPixV3Astep(Satellite):
         rows = 0
         # Keep a partial hit for the next read so a CSV row can span a chunk boundary.
         with binary.open("rb") as raw:
-            for index, chunk in enumerate(iter(lambda: raw.read(4096), b"")):
+            for index, chunk in enumerate(iter(lambda: raw.read(READOUT_BYTES), b"")):
                 data = pending + chunk
                 offset = 0
                 while offset < len(data):

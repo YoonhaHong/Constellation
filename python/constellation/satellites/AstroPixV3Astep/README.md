@@ -64,25 +64,42 @@ data uses the same BIN and CSV output as normal acquisitions.
 Open a second terminal in the same Constellation group:
 
 ```sh
-AstroPixHitmap -g astropix --satellite AstroPixV3Astep.Nine --lane 1 --chip 0
+# ROOT GUI showing hitmaps and ToT for chips 0 through 8
+AstroPixHitmap -g astropix --satellite AstroPixV3Astep.Nine --lane 1 --log-z --log-y
+
+# Terminal viewer showing a single ASIC
+AstroPixHitmapCLI -g astropix --satellite AstroPixV3Astep.Nine --lane 1 --chip 0
 ```
 
-For a source checkout, run the Python module
-`constellation.satellites.AstroPixV3Astep.view_hitmap` with the same arguments.
-Use a terminal tall enough to display all 35 rows. The viewer uses one-based
-FPGA lane IDs, so YAML lane index 0 appears as lane 1. Chip IDs are zero-based.
+The GUI requires PyROOT and a graphical session. From the source checkout,
+run the GUI module `constellation.satellites.AstroPixV3Astep.view_hitmap_root`
+or the CLI module `constellation.satellites.AstroPixV3Astep.view_hitmap` with
+the same arguments. Both viewers use one-based FPGA layer IDs, so YAML lane
+index 0 appears as layer 1. Chip IDs are zero-based.
 
-The viewer shows the latest valid FPGA timestamp of the selected chip, row and
-column hit counts, and the cumulative map of matched pixels. Counts reset for
-each run. It updates about once per second during RUN and retains the last
-snapshot at stop. With no new valid hit, the raw FPGA timestamp stays at the
-last observed value and can wrap at 32 bits.
+The nine hitmaps fill the top row and show each chip's matched hit count.
+Each chip's ToT spectrum sits directly below its map and scales independently
+so weaker spectra remain visible. The pads share borders. The histogram axes retain compact
+margins for labels and the shared color scale. The spectra have 84 bins over
+0–21 µs and count the mean ToT of each matched pair. Use `--log-z` for a
+logarithmic hitmap color scale and `--log-y` for a logarithmic ToT count axis.
+Both scales are linear by default. The Satellite sends matched pairs' mean
+ToT values in µs, and ROOT fills its 84-bin spectrum as batches arrive. Keep
+the viewer open from the start of the run to collect the whole spectrum.
+The active readout's preview is replaced on every update until it is committed.
+The cumulative hitmap can still be viewed when joining a run late. If a panel
+shows `ToT data unavailable`, restart the Satellite with the matching viewer
+version after landing.
 
-Each A-STEP packet contains a row or a column. The live 2D map pairs hits on the
-same ASIC, once per pair, using the defaults from the offline summary (ASIC
-timestamp difference less than 2 and ToT difference below 10% of column ToT).
-The online pairing searches a bounded recent window, so the 2D map is an
-estimate. The row and column totals show the individual accepted packets.
+Matching follows the offline nine-chip summary within each 4096-byte readout
+block used by BIN-to-CSV conversion. Split packets remain intact. For each column
+hit in stream order, the first still-unmatched row of the same layer and chip
+is used if the ASIC timestamp difference is strictly below `timestamp_diff`
+(default 2) and the relative ToT difference is strictly below `tot_diff_pct`
+(default 10%, relative to column ToT). Zero-ToT hits and columns 0–2
+are skipped for matching. The partially filled block is previewed during RUN
+and finalized at stop. Row and column totals in the CLI still count the
+individual decoded packets.
 
 The standard Constellation Monitor can also display the scalar CMDP metrics:
 

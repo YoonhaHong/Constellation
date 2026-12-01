@@ -4,6 +4,7 @@ SPDX-License-Identifier: EUPL-1.2
 """
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -53,34 +54,39 @@ def render_hitmap(sender: str, layer: int, chip: int, snapshot: dict, received: 
 
 
 class AstroPixHitmapListener(StandaloneListener):
-    def __init__(self, *, live: Live, satellite: str, layer: int, chip: int, **kwargs):
-        self._live = live
+    def __init__(self, *, satellite: str, on_snapshot: Callable[[str, dict, datetime], None], **kwargs):
         self._satellite = satellite.casefold()
-        self._layer = layer
-        self._chip = chip
+        self._on_snapshot = on_snapshot
         super().__init__(**kwargs)
+        self.set_topics([f"STAT/{HITMAP_METRIC}"])
 
     def receive_metric(self, sender: str, metric: Metric, timestamp: datetime, value: Any) -> None:
         if sender.casefold() == self._satellite and metric.name == HITMAP_METRIC:
             try:
-                view = render_hitmap(sender, self._layer, self._chip, json.loads(value), timestamp)
+                snapshot = json.loads(value)
+                self._on_snapshot(sender, snapshot, timestamp)
             except (ValueError, KeyError, TypeError) as exc:
                 self.log_cmdp_l.warning("Invalid AstroPix hitmap from %s: %s", sender, exc)
-                return
-            self._live.update(view, refresh=True)
+
+
+def hitmap_argument_parser(description: str) -> ConstellationArgumentParser:
+    parser = ConstellationArgumentParser(description=description)
+    parser.add_argument("--satellite", default="AstroPixV3Astep.Nine", help="Canonical Satellite name.")
+    parser.add_argument("--lane", type=int, choices=range(1, 4), default=1, help="FPGA lane number.")
+    return parser
 
 
 def main(args=None) -> None:
-    parser = ConstellationArgumentParser(description="Live AstroPix v3 hitmap and FPGA timestamp.")
-    parser.add_argument("--satellite", default="AstroPixV3Astep.Nine", help="Canonical Satellite name.")
-    parser.add_argument("--lane", type=int, choices=range(1, 4), default=1, help="FPGA lane number.")
+    parser = hitmap_argument_parser("Live terminal AstroPix v3 hitmap and FPGA timestamp.")
     parser.add_argument("--chip", type=int, choices=range(32), default=0, help="ASIC chip ID.")
     options = vars(parser.parse_args(args))
     setup_cli_logging(options.pop("level"))
-    layer = options.pop("lane")
+    layer, chip = options.pop("lane"), options.pop("chip")
     with Live(Text(f"Waiting for run data from {options['satellite']}"), auto_refresh=False, screen=True) as live:
-        listener = AstroPixHitmapListener(live=live, layer=layer, **options)
-        listener.set_topics([f"STAT/{HITMAP_METRIC}"])
+        def display(sender: str, snapshot: dict, timestamp: datetime) -> None:
+            live.update(render_hitmap(sender, layer, chip, snapshot, timestamp), refresh=True)
+
+        listener = AstroPixHitmapListener(on_snapshot=display, **options)
         listener.run_listener()
 
 
