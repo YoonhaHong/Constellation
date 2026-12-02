@@ -78,6 +78,32 @@ Use the `channels.channel_1` through `channels.channel_4` sections for channel o
 | `trigger_mode` | `1` (pulse count) |
 
 The `readout` section controls `poll_interval_ms` (default `1`),
-`max_read_kib` (`256`), and `drain_timeout_ms` (`1000`). A drain timeout of `0`
+`max_read_kib` (`256`), `drain_timeout_ms` (`1000`), and `monitor_port` (`0`).
+A drain timeout of `0`
 skips the final drain. The transmitter queue defaults to 128 records and can be set in
 `_data.queue_size`. Load hardware configuration changes with INITIALIZE and apply them with LAUNCH.
+
+## Waveform overlap monitor
+
+Rebuild `SatelliteNKFADC500` and install the Python Constellation package from the repository root
+with `python -m pip install .`. Set `monitor_port = 5556` in the satellite's `readout` section, as
+in `beam_test.toml`. The satellite opens the feed on loopback at LAUNCH. A port of `0` disables
+the feed.
+
+Load PyROOT into the same Python environment. Run the standalone command on the readout host
+from a graphical session or over X11 forwarding. Open it before START so it receives the
+beginning-of-run message.
+
+```sh
+NKFADC500Monitor
+```
+
+The ROOT window displays the four channels of each module as live logarithmic density plots.
+The monitor joins event fragments and accumulates ADC counts from the start of each run.
+The display updates every five seconds by default (`--update-interval`) and refreshes when
+the end-of-run message arrives after STOP drains the data. For a different port, pass
+`--endpoint tcp://127.0.0.1:<port>`. The plot uses 2 ns samples, grouping adjacent samples
+into at most 512 time bins for long recordings.
+
+The feed is separate from CDTP and can run alongside the raw writer. If the viewer falls
+behind and detects a gap, it keeps the counts accumulated so far and resumes on the next run.

@@ -11,10 +11,13 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <zmq.hpp>
 
 #include "constellation/core/config/Configuration.hpp"
 #include "constellation/core/protocol/CSCP_definitions.hpp"
@@ -30,6 +33,7 @@ public:
 protected:
     void initializing(constellation::config::Configuration& config) override;
     void launching() override;
+    void landing() override;
     void starting(std::string_view run_identifier) override;
     void running(const std::stop_token& stop_token) override;
     void stopping() override;
@@ -64,6 +68,7 @@ private:
     void stop_triggers() noexcept;
     void close_hardware() noexcept;
     bool read_module(std::uint8_t id);
+    void publish_monitor(std::string_view header, zmq::const_buffer payload = {});
 
     std::string tcb_ip_;
     unsigned tcb_coincidence_width_ {};
@@ -76,6 +81,8 @@ private:
     std::chrono::milliseconds poll_interval_ {};
     std::chrono::milliseconds drain_timeout_ {};
     unsigned max_read_kib_ {};
+    unsigned monitor_port_ {};
+    std::optional<zmq::socket_t> monitor_socket_;
     bool needs_relaunch_ {};
 
     libusb_context* usb_context_ {};

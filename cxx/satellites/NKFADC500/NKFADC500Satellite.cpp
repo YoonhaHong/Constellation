@@ -30,6 +30,7 @@
 #include "constellation/core/config/Configuration.hpp"
 #include "constellation/core/config/exceptions.hpp"
 #include "constellation/core/log/log.hpp"
+#include "constellation/core/networking/zmq_helpers.hpp"
 #include "constellation/core/protocol/CSCP_definitions.hpp"
 #include "constellation/satellite/exceptions.hpp"
 #include "constellation/satellite/TransmitterSatellite.hpp"
@@ -89,6 +90,7 @@ void NKFADC500Satellite::initializing(Configuration& config) {
     poll_interval_ = std::chrono::milliseconds(checked_setting(readout, "poll_interval_ms", 1, 1, 1000));
     drain_timeout_ = std::chrono::milliseconds(checked_setting(readout, "drain_timeout_ms", 1000, 0, 60000));
     max_read_kib_ = checked_setting(readout, "max_read_kib", 256, 1, 10240);
+    monitor_port_ = checked_setting(readout, "monitor_port", 0, 0, 65535);
 
     auto& tcb = config.getSection("minitcb", {});
     tcb_ip_ = tcb.get<std::string>("ip_address", "192.168.0.2");
@@ -172,6 +174,40 @@ void NKFADC500Satellite::launching() {
     }
     close_hardware();
     needs_relaunch_ = false;
+    if(monitor_port_ != 0) {
+        try {
+            // PUB drops messages for slow viewers without delaying the CDTP writer.
+            monitor_socket_.emplace(*constellation::networking::global_zmq_context(), zmq::socket_type::pub);
+            monitor_socket_->set(zmq::sockopt::linger, 0);
+            monitor_socket_->set(zmq::sockopt::sndhwm, 16);
+            monitor_socket_->bind("tcp://127.0.0.1:" + std::to_string(monitor_port_));
+            LOG(INFO) << "Waveform monitor feed listening on 127.0.0.1:" << monitor_port_;
+        } catch(const zmq::error_t& error) {
+            monitor_socket_.reset();
+            LOG(WARNING) << "Could not open waveform monitor feed: " << error.what();
+        }
+    }
+}
+
+void NKFADC500Satellite::landing() {
+    monitor_socket_.reset();
+}
+
+void NKFADC500Satellite::publish_monitor(std::string_view header, zmq::const_buffer payload) {
+    if(!monitor_socket_) {
+        return;
+    }
+    try {
+        const auto flags = zmq::send_flags::dontwait;
+        if(payload.size() == 0) {
+            monitor_socket_->send(zmq::buffer(header), flags);
+        } else if(monitor_socket_->send(zmq::buffer(header), flags | zmq::send_flags::sndmore)) {
+            monitor_socket_->send(payload, flags);
+        }
+    } catch(const zmq::error_t& error) {
+        monitor_socket_.reset();
+        LOG(WARNING) << "Waveform monitor feed closed: " << error.what();
+    }
 }
 
 void NKFADC500Satellite::configure_modules(bool require_pedestal_match) const {
@@ -294,6 +330,9 @@ void NKFADC500Satellite::running(const std::stop_token& stop_token) {
     }
 
     // The framework sends BOR before entering running().
+    if(monitor_socket_) {
+        publish_monitor("BOR " + getCanonicalName() + " " + std::string(getRunIdentifier()));
+    }
     triggers_started_ = true;
     MINITCB_V2start(tcb_handle_);
     try {
@@ -337,6 +376,10 @@ bool NKFADC500Satellite::read_module(std::uint8_t id) {
     auto record = newDataRecord();
     record.addTag("module_id", id);
     record.addTag("buffer_count_kib", read_kib);
+    if(monitor_socket_) {
+        publish_monitor("DATA " + std::to_string(record.getSequenceNumber()) + " " + std::to_string(id),
+                        zmq::buffer(data));
+    }
     record.addBlock(std::move(data));
     sendDataRecord(std::move(record));
     return true;
@@ -361,6 +404,7 @@ void NKFADC500Satellite::stopping() {
                     received |= read_module(id);
                 }
                 if(!received && !queue_full) {
+                    publish_monitor("EOR");
                     close_hardware();
                     return;
                 }
@@ -378,10 +422,12 @@ void NKFADC500Satellite::stopping() {
             throw;
         }
     }
+    publish_monitor("EOR");
     close_hardware();
 }
 
 void NKFADC500Satellite::failure(constellation::protocol::CSCP::State /*previous_state*/, std::string_view /*reason*/) {
+    monitor_socket_.reset();
     close_hardware();
 }
 

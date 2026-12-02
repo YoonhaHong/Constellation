@@ -41,6 +41,7 @@ dependencies = [
 [project.scripts]
 Controller = "constellation.tools.controller:main"
 Monitor = "constellation.tools.monitor:main"
+NKFADC500Monitor = "constellation.tools.nkfadc500_monitor:main"
 AstroPixHitmap = "constellation.satellites.AstroPixV3Astep.view_hitmap_root:main"
 AstroPixHitmapCLI = "constellation.satellites.AstroPixV3Astep.view_hitmap:main"
 # 3rd-party Satellites

@@ -56,6 +56,7 @@ tools_files = files(
   'tools/discover_plugins.py',
   'tools/controller.py',
   'tools/monitor.py',
+  'tools/nkfadc500_monitor.py',
 )
 
 py.install_sources(core_files,
