@@ -29,6 +29,7 @@ public:
 
 protected:
     void initializing(constellation::config::Configuration& config) override;
+    void launching() override;
     void starting(std::string_view run_identifier) override;
     void running(const std::stop_token& stop_token) override;
     void stopping() override;
@@ -58,19 +59,24 @@ private:
         std::array<Channel, 4> channels;
     };
 
-    void configure_modules() const;
+    void configure_modules(bool require_pedestal_match) const;
     void connect_tcb();
     void stop_triggers() noexcept;
     void close_hardware() noexcept;
     bool read_module(std::uint8_t id);
 
     std::string tcb_ip_;
+    unsigned tcb_coincidence_width_ {};
+    unsigned tcb_multiplicity_ {};
+    unsigned tcb_prescale_ {};
+    unsigned tcb_pedestal_interval_ {};
+    unsigned tcb_trigger_mask_ {};
     std::vector<Module> modules_;
     std::vector<std::uint8_t> open_modules_;
     std::chrono::milliseconds poll_interval_ {};
     std::chrono::milliseconds drain_timeout_ {};
     unsigned max_read_kib_ {};
-    bool needs_initialize_ {};
+    bool needs_relaunch_ {};
 
     libusb_context* usb_context_ {};
     int tcb_handle_ {-1};

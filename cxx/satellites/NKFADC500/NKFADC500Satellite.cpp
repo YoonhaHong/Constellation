@@ -45,6 +45,8 @@ namespace {
     constexpr std::uint32_t waveform_data_address = 0x40000000;
     constexpr std::uint32_t run_control_register = 0x20000000;
     constexpr unsigned kibibyte = 1024;
+    constexpr unsigned pedestal_tolerance = 500;
+    constexpr auto module_configuration_retry_delay = 3s;
 
     unsigned checked_setting(Section& section, std::string_view key, unsigned default_value, unsigned min, unsigned max) {
         const auto value = section.get<unsigned>(key, default_value);
@@ -82,8 +84,6 @@ NKFADC500Satellite::~NKFADC500Satellite() {
 }
 
 void NKFADC500Satellite::initializing(Configuration& config) {
-    close_hardware();
-
     config.getSection("_data", {}).setDefault("queue_size", 128U);
     auto& readout = config.getSection("readout", {});
     poll_interval_ = std::chrono::milliseconds(checked_setting(readout, "poll_interval_ms", 1, 1, 1000));
@@ -92,15 +92,15 @@ void NKFADC500Satellite::initializing(Configuration& config) {
 
     auto& tcb = config.getSection("minitcb", {});
     tcb_ip_ = tcb.get<std::string>("ip_address", "192.168.0.2");
-    const auto coincidence_width = checked_setting(tcb, "coincidence_width_ns", 32, 8, 32760);
-    const auto multiplicity = checked_setting(tcb, "multiplicity_threshold", 1, 1, 255);
-    const auto prescale = checked_setting(tcb, "trigger_prescale", 1, 1, 65535);
-    const auto pedestal_interval = checked_setting(tcb, "pedestal_interval_ms", 1, 0, 0xFFFFFF);
+    tcb_coincidence_width_ = checked_setting(tcb, "coincidence_width_ns", 32, 8, 32760);
+    tcb_multiplicity_ = checked_setting(tcb, "multiplicity_threshold", 1, 1, 255);
+    tcb_prescale_ = checked_setting(tcb, "trigger_prescale", 1, 1, 65535);
+    tcb_pedestal_interval_ = checked_setting(tcb, "pedestal_interval_ms", 1, 0, 0xFFFFFF);
     const auto self = tcb.get<bool>("self_trigger", true);
     const auto pedestal = tcb.get<bool>("pedestal_trigger", false);
     const auto software = tcb.get<bool>("software_trigger", false);
     const auto external = tcb.get<bool>("external_trigger", true);
-    const unsigned trigger_mask = (external ? 8U : 0U) | (software ? 4U : 0U) | (pedestal ? 2U : 0U) | (self ? 1U : 0U);
+    tcb_trigger_mask_ = (external ? 8U : 0U) | (software ? 4U : 0U) | (pedestal ? 2U : 0U) | (self ? 1U : 0U);
 
     modules_.clear();
     auto& modules = config.getSection("modules");
@@ -146,26 +146,35 @@ void NKFADC500Satellite::initializing(Configuration& config) {
         }
         modules_.push_back(module);
     }
+}
 
+void NKFADC500Satellite::launching() {
     connect_tcb();
     try {
         MINITCB_V2stop(tcb_handle_);
         MINITCB_V2reset(tcb_handle_);
-        MINITCB_V2write_CW(tcb_handle_, 0, 1, coincidence_width);
-        MINITCB_V2write_MTHR(tcb_handle_, multiplicity);
-        MINITCB_V2write_PSCALE(tcb_handle_, prescale);
-        MINITCB_V2write_PTRIG(tcb_handle_, pedestal_interval);
-        MINITCB_V2write_TRIGENABLE(tcb_handle_, 0, trigger_mask);
-        configure_modules();
+        MINITCB_V2write_CW(tcb_handle_, 0, 1, tcb_coincidence_width_);
+        MINITCB_V2write_MTHR(tcb_handle_, tcb_multiplicity_);
+        MINITCB_V2write_PSCALE(tcb_handle_, tcb_prescale_);
+        MINITCB_V2write_PTRIG(tcb_handle_, tcb_pedestal_interval_);
+        MINITCB_V2write_TRIGENABLE(tcb_handle_, 0, tcb_trigger_mask_);
+        try {
+            configure_modules(true);
+        } catch(const CommunicationError& error) {
+            LOG(WARNING) << error.what() << ". Retrying module configuration in "
+                         << module_configuration_retry_delay.count() << " s";
+            std::this_thread::sleep_for(module_configuration_retry_delay);
+            configure_modules(false);
+        }
     } catch(...) {
         close_hardware();
         throw;
     }
     close_hardware();
-    needs_initialize_ = false;
+    needs_relaunch_ = false;
 }
 
-void NKFADC500Satellite::configure_modules() const {
+void NKFADC500Satellite::configure_modules(bool require_pedestal_match) const {
     const auto links = MINITCB_V2read_LNSTAT(tcb_handle_);
     std::vector<unsigned long> linked_ids;
     for(unsigned slot = 1; slot <= tcb_slots; ++slot) {
@@ -193,10 +202,10 @@ void NKFADC500Satellite::configure_modules() const {
         for(std::size_t i = 0; i < module.channels.size(); ++i) {
             const auto ch = i + 1;
             const auto& settings = module.channels.at(i);
-            MINITCB_V2measure_PED(tcb_handle_, id, ch);
             MINITCB_V2write_AMODE(tcb_handle_, id, ch, settings.adc_mode);
             MINITCB_V2write_CW(tcb_handle_, id, ch, settings.coincidence_width_ns);
             MINITCB_V2write_DACOFF(tcb_handle_, id, ch, settings.adc_offset);
+            MINITCB_V2measure_PED(tcb_handle_, id, ch);
             MINITCB_V2write_DLY(tcb_handle_, id, ch, settings.delay_ns);
             MINITCB_V2write_DT(tcb_handle_, id, ch, settings.deadtime_ns);
             MINITCB_V2write_PCI(tcb_handle_, id, ch, settings.pulse_count_interval_ns);
@@ -214,6 +223,24 @@ void NKFADC500Satellite::configure_modules() const {
             throw CommunicationError("Configuration readback mismatch for NKFADC500 module " + std::to_string(id));
         }
     }
+
+    for(const auto& module : modules_) {
+        const auto id = module.id;
+        for(std::size_t ch = 1; ch <= module.channels.size(); ++ch) {
+            const auto offset = MINITCB_V2read_DACOFF(tcb_handle_, id, ch);
+            const auto pedestal = MINITCB_V2read_PED(tcb_handle_, id, ch);
+            if(std::max(offset, pedestal) - std::min(offset, pedestal) > pedestal_tolerance) {
+                const auto message = "NKFADC500 module " + std::to_string(id) + " channel " + std::to_string(ch) +
+                                     " ADC offset " + std::to_string(offset) + " and pedestal " +
+                                     std::to_string(pedestal) + " differ by more than " +
+                                     std::to_string(pedestal_tolerance) + " ADC counts";
+                if(require_pedestal_match) {
+                    throw CommunicationError(message);
+                }
+                LOG(WARNING) << message << " after retry";
+            }
+        }
+    }
 }
 
 void NKFADC500Satellite::connect_tcb() {
@@ -224,8 +251,8 @@ void NKFADC500Satellite::connect_tcb() {
 }
 
 void NKFADC500Satellite::starting(std::string_view run_identifier) {
-    if(needs_initialize_) {
-        throw SatelliteError("Initialize the NKFADC500 again after the readout drain timed out");
+    if(needs_relaunch_) {
+        throw SatelliteError("Land and launch the NKFADC500 again after the readout drain timed out");
     }
 
     const auto run_number = hardware_run_number(run_identifier);
@@ -343,7 +370,7 @@ void NKFADC500Satellite::stopping() {
             }
             if(drain_timeout_ > 0ms) {
                 markRunTainted();
-                needs_initialize_ = true;
+                needs_relaunch_ = true;
                 LOG(WARNING) << "Timed out draining NKFADC500 data after stopping triggers";
             }
         } catch(...) {

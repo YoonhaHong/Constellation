@@ -37,12 +37,12 @@ Load the TOML in MissionControl, initialize, launch, and start a run. Use a nume
 or a numeric suffix such as `beam_42`. The trailing number is written to the miniTCB's 16-bit
 run-number register. The full run identifier appears in Constellation metadata.
 
-Initialization checks the configured module IDs against the linked slots, applies the hardware
-settings, and performs pedestal measurement and DRAM alignment. The digitizers are armed at
-start. The miniTCB starts sending triggers after the begin-of-run record is sent. The controller
-ends acquisition with STOP. The satellite stops the triggers and drains available USB buffers
+INITIALIZE reads and validates the configuration. LAUNCH checks the configured module IDs against
+the linked slots, applies the hardware settings, and performs pedestal measurement and DRAM alignment.
+The digitizers are armed at start. The miniTCB starts sending triggers after the begin-of-run
+record is sent. The controller ends acquisition with STOP. The satellite stops the triggers and drains available USB buffers
 before closing the devices. If draining times out, the run is marked tainted and the satellite
-requires initialization before another run.
+requires LAND followed by LAUNCH before another run.
 
 Each data record carries a single block of raw USB bytes with tags `module_id` and
 `buffer_count_kib`. A block can contain several hardware events or a fragment of one. To
@@ -80,4 +80,4 @@ Use the `channels.channel_1` through `channels.channel_4` sections for channel o
 The `readout` section controls `poll_interval_ms` (default `1`),
 `max_read_kib` (`256`), and `drain_timeout_ms` (`1000`). A drain timeout of `0`
 skips the final drain. The transmitter queue defaults to 128 records and can be set in
-`_data.queue_size`. Apply hardware configuration changes by initializing again.
+`_data.queue_size`. Load hardware configuration changes with INITIALIZE and apply them with LAUNCH.
