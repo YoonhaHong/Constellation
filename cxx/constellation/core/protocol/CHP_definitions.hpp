@@ -123,3 +123,5 @@ namespace constellation::protocol::CHP {
     }
 
 } // namespace constellation::protocol::CHP
+
+ENUM_SET_RANGE(constellation::protocol::CHP::MessageFlags, 0, 255);
