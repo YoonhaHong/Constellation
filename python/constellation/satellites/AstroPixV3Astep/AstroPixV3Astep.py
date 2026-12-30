@@ -76,10 +76,40 @@ class AstroPixV3Astep(Satellite):
                 raise FileNotFoundError(str(source))
             with as_file(source) as config_file:
                 board.setupASIC(version=3, lane=lane, chipsPerLane=count, configFile=str(config_file))
-                for chip in range(count):
-                    board.asics[lane].getConfigBits(targetChip=chip)
             configurations.append((source, count))
             geometry.append((count, board.asics[lane].num_rows, board.asics[lane].num_cols))
+
+        pixels = config.get_section("pixels", {})
+        if set(pixels.get_keys()) - {"enable_pixel", "disable_pixel"}:
+            raise ValueError("pixels accepts enable_pixel and disable_pixel")
+        selections = {
+            action: pixels.get_array(f"{action}_pixel", [], element_type=str)
+            for action in ("enable", "disable")
+        }
+        if selections["enable"] == selections["disable"] == ["all"]:
+            raise ValueError("Only one pixel setting can be all")
+
+        self._pixel_operations: list[tuple[str, int, range, range, range]] = []
+        for action, addresses in selections.items():
+            if addresses == ["all"]:
+                for layer, (count, rows, columns) in enumerate(geometry):
+                    self._pixel_operations.append((action, layer, range(count), range(columns), range(rows)))
+        for action, addresses in selections.items():
+            if addresses == ["all"]:
+                continue
+            for address in addresses:
+                try:
+                    layer_id, chip, col, row = (int(value) for value in address.split(","))
+                except ValueError as exc:
+                    raise ValueError(f"pixels.{action}_pixel expects layer, chip, col, row, got {address!r}") from exc
+                if not 1 <= layer_id <= len(geometry):
+                    raise ValueError(f"pixels.{action}_pixel layer out of range in {address!r}")
+                layer = layer_id - 1
+                count, rows, columns = geometry[layer]
+                if not (0 <= chip < count and 0 <= col < columns and 0 <= row < rows):
+                    raise ValueError(f"pixels.{action}_pixel chip, col or row out of range in {address!r}")
+                self._pixel_operations.append((action, layer, range(chip, chip + 1), range(col, col + 1),
+                                               range(row, row + 1)))
 
         injection = config.get_section("injection", {})
         self._injection_pixel = None
@@ -101,7 +131,10 @@ class AstroPixV3Astep(Satellite):
                 "ppset": injection.get_int("pulses_per_set", 1, min_val=1, max_val=255),
             }
             self._configure_injection_pixel(board)
-            asic.getConfigBits(targetChip=chip)
+        self._configure_pixels(board)
+        for lane, (count, _, _) in enumerate(geometry):
+            for chip in range(count):
+                board.asics[lane].getConfigBits(targetChip=chip)
 
         self._readout_size = readout.get_int("bytes_per_read", 0, min_val=0, max_val=4098)
         self._autoread = readout.get_bool("autoread", True)
@@ -243,6 +276,15 @@ class AstroPixV3Astep(Satellite):
         finally:
             await self._power_down()
 
+    def _configure_pixels(self, board) -> None:
+        for action, layer, chips, columns, rows in self._pixel_operations:
+            asic = board.asics[layer]
+            set_pixel = asic.enable_pixel if action == "enable" else asic.disable_pixel
+            for chip in chips:
+                for col in columns:
+                    for row in rows:
+                        set_pixel(chip, col, row)
+
     def _configure_injection_pixel(self, board) -> None:
         if self._injection_pixel is None:
             return
@@ -288,6 +330,7 @@ class AstroPixV3Astep(Satellite):
             with as_file(source) as config_file:
                 board.setupASIC(version=3, lane=lane, chipsPerLane=count, configFile=str(config_file))
         self._configure_injection_pixel(board)
+        self._configure_pixels(board)
         for lane in range(3):
             await board.zeroLayerWrongLength(lane, flush=True)
 

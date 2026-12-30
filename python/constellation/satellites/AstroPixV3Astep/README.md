@@ -50,6 +50,18 @@ Use a unique run ID for each run. The Satellite stores `<run_id>.bin`,
 Satellite process's working directory. Set an absolute `output_dir` if it will
 start from different directories.
 
+## Pixel selection
+
+Use `enable_pixel` and `disable_pixel` under
+`[AstroPixV3Astep.Nine.pixels]`. Each key accepts `"all"`, one address such
+as `"1, 0, 7, 7"`, or a list of addresses. Addresses are in layer, chip,
+column, row order. Layer starts at 1, while the other indices start at 0.
+
+An `"all"` setting is applied before the individual addresses. If both
+lists contain the same pixel, disable takes precedence. Explicit pixel
+settings also override the injection pixel's comparator setting.
+See [example.toml](example.toml) for both patterns.
+
 ## On-chip injection
 
 Enable the `injection` section in [example.toml](example.toml) and set the target

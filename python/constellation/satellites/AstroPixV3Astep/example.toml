@@ -8,9 +8,9 @@ output_dir = "data/astropix"
 bytes_per_read = 0
 autoread = true
 
-# Uncomment this section to enable on-chip injection. All indices are zero-based.
+# Set enabled = false to disable on-chip injection. All indices are zero-based.
 [AstroPixV3Astep.Nine.injection]
-enabled = True 
+enabled = true
 lane = 0
 chip = 0
 row = 0
@@ -25,3 +25,13 @@ pulses_per_set = 1
 [AstroPixV3Astep.Nine.matching]
 timestamp_diff = 2 # ASIC timestamp ticks, strict upper limit
 tot_diff_pct = 10 # relative to the column ToT, strict upper limit in percent
+
+[AstroPixV3Astep.Nine.pixels]
+# Addresses are "layer, chip, col, row". Layer starts at 1, other indices at 0.
+# Enable all pixels, then disable two:
+# enable_pixel = "all"
+# disable_pixel = ["1, 0, 7, 7", "1, 0, 8, 9"]
+#
+# Or disable all pixels, then enable one:
+# disable_pixel = "all"
+# enable_pixel = "1, 0, 7, 7"
